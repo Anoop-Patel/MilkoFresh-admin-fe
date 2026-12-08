@@ -1,6 +1,6 @@
 # MilkoFresh Admin (web)
 
-Admin panel for a daily milk subscription business: products, customers and wallets, tomorrow's demand sheet, riders and routes, live delivery status, offers, complaints, reports and settings.
+Admin panel for a daily milk subscription business: products, customers and wallets, tomorrow's demand sheet and forecast, riders and routes, live delivery status with proof, rider cash/bottle settlement and leaderboard, offline sync log, offers, streak rewards, referrals and loyalty levels, complaints, reports (incl. wastage), finance, settings and an audit log.
 
 Stack: Vite, React 19, TypeScript, Tailwind CSS v4, React Router, TanStack Query, Recharts.
 
@@ -41,6 +41,9 @@ Mock data lives in memory, so a page reload resets it.
 - Cutoff, lockout and "locked" flags are decided by the **server clock in IST**. The UI only displays them.
 - Wallet adjustments and complaint refunds send an `Idempotency-Key` header (and `idempotencyKey` in the body). The same key must never apply twice.
 - Once tomorrow's demand sheet locks, it stays locked even if the cutoff setting changes.
+- Rider actions carry a client UUID (`actionId`) and the phone's time. The server corrects the time by the clock offset seen on the phone's last online request, accepts it before the lockout, accepts it late if captured before the lockout and received within `offlineSyncGraceMinutes`, and otherwise rejects it (logged in `/admin/sync-events`). A repeated `actionId` returns the first result.
+- Every admin mutation writes an audit entry in the same transaction.
+- Support actions, milestone rewards, referral credits, levels and scratch-card prizes are decided on the server; the apps only display them.
 
 ## Endpoints
 
@@ -71,12 +74,27 @@ Mock data lives in memory, so a page reload resets it.
 | GET | `/admin/customers/:id/orders` | Order tracking: last 7 days to day after tomorrow |
 | GET | `/admin/finance/summary?from&to` | Turnover, collections, net revenue, wallet float, money out, by product and method |
 | GET | `/admin/finance/payments?from&to&status` | Razorpay wallet recharges with verification source |
+| POST | `/admin/customers/:id/actions` | Support action for a customer: skip tomorrow, pause, resume, change quantity, add-on. Reason required, idempotent, same cutoff rule as the app |
+| GET | `/admin/customers/:id/rewards` | Milestone rewards one customer earned |
+| GET | `/admin/riders/shifts?date` | Per rider: stops, start/finish, COD cash due vs collected, bottles due vs returned |
+| GET | `/admin/riders/leaderboard?days` | Early finishes (15+ min before lockout), average lead, delivery rate, streak |
+| GET | `/admin/sync-events?date&decision` | Rider app actions: phone time, corrected time, offline flag, accepted / accepted late / rejected / duplicate |
+| GET | `/admin/demand/forecast?date` | Committed units + expected late add-ons, sign-ups, skips, festival uplift, buffer → units to order |
+| GET | `/admin/reports/wastage?from&to` | Packed, delivered, returned, recovered, wasted units and value; by product and reason |
+| GET/POST | `/admin/milestones` | Streak milestones (wallet credit or free add-on) |
+| PATCH | `/admin/milestones/:id` | Edit or switch off a milestone |
+| GET | `/admin/rewards?from&to` | Rewards granted |
+| GET/PUT | `/admin/growth/settings` | Referral credits, Silver/Gold levels, scratch card prizes and budget |
+| GET | `/admin/growth/referrals?status` | Referrals: pending until the friend's first paid delivery, credited, or blocked |
+| GET | `/admin/growth/scratch-cards` | Scratch cards issued on recharges |
+| GET | `/admin/audit?actorType&entityType&entityId&from&to` | Append-only log of every admin change, with field diffs |
 
 ## Notes
 
 - Today's deliveries and the open demand sheet poll every 10–15 s, so they update while riders work. Server-sent events can replace polling later.
 - The dashboard leads with the **on-time delivery rate**, the share of planned stops delivered before the lockout.
 - Dummy products are modelled on a real A2 dairy catalogue; prices of curd and 500 ml milk are invented.
+- Mock simplification: a quantity change made after the cutoff is applied when its effective date arrives (the real backend stores it as a dated plan change).
 
 ## AI usage
 

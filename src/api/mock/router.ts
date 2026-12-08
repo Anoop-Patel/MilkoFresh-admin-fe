@@ -162,7 +162,8 @@ function stopsFor(date: string): DayStop[] {
       continue;
     }
     // Past: deterministic. Riders are a little slower on some days; c17 sometimes misses the window.
-    const slow = db.hash01(`${c.riderId}${date}`) * 40;
+    const slow = db.hash01(`${c.riderId}${date}`) * 50;
+    const perStop = c.riderId === 'r1' ? 6 : 8;
     const lateC17 = c.id === 'c17' && (k === -1 || db.hash01(`c17${date}`) < 0.25);
     const missed = (Number(c.id.slice(1)) + k) % 9 === 0;
     if (lateC17) out.push({ ...base, status: 'not_delivered', reason: 'missed_delivery_window', markedAt: toIstIso(lockout) });
@@ -170,7 +171,7 @@ function stopsFor(date: string): DayStop[] {
       ...base,
       status: missed ? 'not_delivered' : 'delivered',
       reason: missed ? 'customer_unavailable' : undefined,
-      markedAt: toIstIso(new Date(start + (base.sequence * 7 + slow) * 60_000)),
+      markedAt: toIstIso(new Date(start + (base.sequence * perStop + slow) * 60_000)),
     });
   }
   out.sort((a, b) => a.riderId.localeCompare(b.riderId) || a.sequence - b.sequence);
@@ -185,7 +186,8 @@ function stopExtras(st: DayStop) {
   const bottlesDue = st.items.filter((i) => db.products.find((p) => p.id === i.productId)?.returnableBottle).reduce((s, i) => s + i.qty, 0);
   const cod = c.paymentMode === 'cod';
   if (st.status !== 'delivered')
-    return { bottlesDue, bottlesCollected: 0, cashDue: cod ? st.amount : 0, cashCollected: 0, syncedOffline: false, proof: undefined };
+    // Not delivered = not charged, and no bottles swapped
+    return { bottlesDue: 0, bottlesCollected: 0, cashDue: 0, cashCollected: 0, syncedOffline: false, proof: undefined };
   const proof: ProofOfDelivery = h < 0.5
     ? { kind: 'photo', photoUrl: 'https://placehold.co/320x240?text=Proof+of+delivery', capturedAt: st.markedAt }
     : { kind: 'gps', lat: c.lat, lng: c.lng, accuracyM: 4 + Math.round(h * 20), capturedAt: st.markedAt };
@@ -412,7 +414,7 @@ on('GET', '/admin/customers/:id/orders', ({ id }): CustomerOrder[] => {
       addOns.reduce((sum, a) => sum + db.products.find((p) => p.id === a.productId)!.price * a.qty, 0);
     const orderId = `ord-${date}-${id}`;
     // Subscriptions left out of this order by a pause or skip, shown as a note
-    const heldBack = subs.filter((s) => !due.includes(s) && date >= s.startDate && db.isDue({ ...s, pause: undefined, status: 'active' }, date) !== db.isDue(s, date));
+    const heldBack = subs.filter((s) => !due.includes(s) && date >= s.startDate && (db.skips.some((k) => k.subscriptionId === s.id && k.date === date) || db.isDue({ ...s, pause: undefined, status: 'active' }, date) !== db.isDue(s, date)));
     const heldNote = heldBack.map((s) => `${s.productName} ${s.unit} ${s.pause && date >= s.pause.from && date <= s.pause.to ? 'paused (vacation)' : 'skipped'}`).join(', ');
     if (items.length === 0) {
       // Not due: was it skipped or paused, or simply not a delivery day?

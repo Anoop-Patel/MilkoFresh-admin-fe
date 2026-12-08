@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ChevronRight, ClipboardList, Lock, MessageSquareWarning, Pin, Sparkles, Truck, UserPlus, X, XCircle } from 'lucide-react';
-import { customersApi, dashboardApi, deliveriesApi, financeApi } from '../api';
+import { AlertTriangle, ChevronRight, ClipboardList, CloudOff, Lock, MessageSquareWarning, Pin, Sparkles, Truck, UserPlus, X, XCircle } from 'lucide-react';
+import { customersApi, dashboardApi, deliveriesApi, financeApi, ridersApi } from '../api';
 import { countdown, fmtTime, istDate } from '../lib/time';
 import { IconTile, cx, type Icon, type Tone } from './ui';
 
@@ -30,6 +30,7 @@ export function LoginBriefing() {
   const routes = useQuery({ queryKey: ['deliveries', 'today'], queryFn: deliveriesApi.today, enabled: open });
   const customers = useQuery({ queryKey: ['customers', 'all'], queryFn: () => customersApi.list({ pageSize: 500 }), enabled: open });
   const payments = useQuery({ queryKey: ['payments', today, today], queryFn: () => financeApi.payments({ from: today, to: today }), enabled: open });
+  const syncs = useQuery({ queryKey: ['sync-events', today], queryFn: () => ridersApi.syncEvents({ date: today }), enabled: open });
   const ready = summary.isSuccess && routes.isSuccess && customers.isSuccess;
 
   // Countdown starts once the content is on screen; pauses on hover; stops when pinned.
@@ -75,6 +76,8 @@ export function LoginBriefing() {
   const failedPays = payments.data?.filter((p) => p.status === 'failed').length ?? 0;
   if (failedPays) items.push({ key: 'pay', icon: XCircle, tone: 'amber', title: `${failedPays} failed recharge${failedPays > 1 ? 's' : ''} today`, sub: 'Customer may need help paying', to: '/finance' });
 
+  const rejected = syncs.data?.filter((e) => e.decision === 'rejected_late' || e.decision === 'rejected_conflict').length ?? 0;
+  if (rejected) items.push({ key: 'sync', icon: CloudOff, tone: 'amber', title: `${rejected} rider update${rejected > 1 ? 's' : ''} rejected`, sub: 'Synced after the lockout grace. Check with the rider and customer.', to: '/rider-performance?tab=sync' });
   const urgent = items.filter((i) => i.urgent).length;
   const close = () => setOpen(false);
 

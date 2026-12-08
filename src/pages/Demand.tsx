@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Bike, Download, Lock, Package, ShoppingBasket, Unlock } from 'lucide-react';
+import { Bike, CalendarHeart, Download, Lock, Package, ShoppingBasket, TrendingUp, Unlock } from 'lucide-react';
 import { demandApi, productsApi } from '../api';
-import { Badge, Button, Callout, Card, Empty, ErrorBox, IconTile, PageHeader, Panel, SectionTitle, Spinner, StatCard, Table, Td } from '../components/ui';
+import { Badge, Button, Callout, Card, Empty, ErrorBox, IconTile, PageHeader, Panel, SectionTitle, Spinner, StatCard, Table, Tabs, Td } from '../components/ui';
 import { downloadCsv } from '../lib/format';
-import { countdown, fmtDate, fmtDateTime, fmtTime } from '../lib/time';
+import { addDays, countdown, fmtDate, fmtDateTime, fmtTime, istDate } from '../lib/time';
+import { Link } from 'react-router-dom';
 import { useNow } from '../lib/useNow';
 
 export function DemandPage() {
@@ -75,6 +77,8 @@ export function DemandPage() {
         )}
       </Panel>
 
+      <Forecast />
+
       <SectionTitle className="mb-3">Packing by rider</SectionTitle>
       <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {d.byRider.map((r) => (
@@ -95,5 +99,58 @@ export function DemandPage() {
         ))}
       </div>
     </>
+  );
+}
+
+/** What to procure: committed orders plus expected late changes, sign-ups, festivals and a buffer */
+function Forecast() {
+  const today = istDate();
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(today, i + 1));
+  const [date, setDate] = useState(dates[0]);
+  const q = useQuery({ queryKey: ['forecast', date], queryFn: () => demandApi.forecast(date) });
+  const f = q.data;
+  const sign = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '—');
+
+  return (
+    <Panel
+      className="mb-6"
+      title={<span className="inline-flex items-center gap-2"><TrendingUp className="size-4" /> Procurement forecast</span>}
+      action={
+        <Tabs
+          value={date}
+          onChange={setDate}
+          tabs={dates.map((d, i) => ({ key: d, label: i === 0 ? 'Tomorrow' : fmtDate(d).split(',')[0] + ' ' + d.slice(8) }))}
+        />
+      }
+    >
+      {q.isPending ? <Spinner /> : q.isError ? <div className="p-5"><ErrorBox error={q.error} /></div> : f && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 px-5 pt-4">
+            <span className="text-sm font-medium text-slate-800">{fmtDate(f.deliveryDate)}</span>
+            {f.locked ? <Badge tone="red" dot>Locked</Badge> : <Badge tone="green" dot>Open</Badge>}
+            {f.festival && <Badge tone="amber"><CalendarHeart className="size-3" /> {f.festival.name} {f.festival.upliftPct > 0 ? '+' : ''}{f.festival.upliftPct}%</Badge>}
+            <Badge tone="gray">Buffer {f.bufferPct}%</Badge>
+            <Link to="/settings" className="ml-auto text-xs text-brand-700 hover:underline">Edit festivals and buffer</Link>
+          </div>
+          <Table head={['Product', 'Committed', 'Late add-ons', 'New sign-ups', 'Expected skips', 'Festival', 'Forecast', 'Order from dairy']}>
+            {f.lines.map((l) => (
+              <tr key={l.productId}>
+                <Td><span className="font-medium">{l.productName}</span> <span className="text-slate-500">{l.unit}</span></Td>
+                <Td>{l.committed}</Td>
+                <Td className="text-emerald-700">{sign(l.expectedLateAddOns)}</Td>
+                <Td className="text-emerald-700">{sign(l.newSignups)}</Td>
+                <Td className="text-red-600">{sign(-l.expectedSkips)}</Td>
+                <Td className={l.festivalAdjustment ? 'text-amber-700' : 'text-slate-400'}>{sign(l.festivalAdjustment)}</Td>
+                <Td className="font-medium">{l.forecast}</Td>
+                <Td><span className="rounded-lg bg-brand-50 px-2.5 py-1 text-base font-semibold text-brand-700">{l.recommendedProcure}</span></Td>
+              </tr>
+            ))}
+          </Table>
+          <ul className="space-y-1 border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+            {f.notes.map((n) => <li key={n}>• {n}</li>)}
+          </ul>
+        </>
+      )}
+    </Panel>
   );
 }

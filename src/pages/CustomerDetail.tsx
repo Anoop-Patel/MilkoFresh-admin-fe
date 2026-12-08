@@ -1,15 +1,16 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bike, CalendarDays, CalendarRange, Camera, Check, Clock, CreditCard, ExternalLink, Flame, Lock, MapPin, MessageSquareText, MessageSquareWarning, Milk,
-  Navigation, Package, PauseCircle, Phone, Play, RefreshCw, Repeat, SkipForward, Truck, User, Wallet, X,
+  Award, Banknote, Crown, Headset, History, Minus, Navigation, Package, PauseCircle, Phone, Play, PlayCircle, Plus, RefreshCw, Repeat, Share2, SkipForward, Truck, User, Wallet, X,
 } from 'lucide-react';
-import { complaintsApi, customersApi } from '../api';
-import type { CustomerOrder, OrderStatus, Subscription } from '../api/types';
-import { Avatar, Badge, Button, Card, Empty, ErrorBox, IconTile, PageHeader, SectionTitle, Spinner, Table, Tabs, Td, cx, type Icon, type Tone } from '../components/ui';
+import { auditApi, complaintsApi, customersApi, dashboardApi, productsApi } from '../api';
+import type { Customer, CustomerOrder, OrderStatus, Subscription, SupportAction } from '../api/types';
+import { Avatar, Badge, Button, Callout, Card, Empty, ErrorBox, Field, IconTile, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Table, Tabs, Td, Textarea, cx, type Icon, type Tone } from '../components/ui';
+import { errMsg, useToast } from '../components/toast';
 import { WalletAdjust } from '../components/WalletAdjust';
-import { fmtFrequency, rupees } from '../lib/format';
+import { fmtFrequency, rupees, uuid } from '../lib/format';
 import { addDays, fmtDate, fmtDateTime, fmtTime, istDate } from '../lib/time';
 import { REASON_LABEL } from './Deliveries';
 import { LOW_BALANCE_DAYS, isLow } from './Customers';
@@ -30,11 +31,14 @@ export function CustomerDetailPage() {
   const { id = '' } = useParams();
   const [tab, setTab] = useState<TabKey>('tracking');
   const [adjusting, setAdjusting] = useState(false);
+  const [support, setSupport] = useState<{ type: SupportAction['type']; subscriptionId?: string } | null>(null);
 
   const c = useQuery({ queryKey: ['customers', id], queryFn: () => customersApi.get(id) });
   const orders = useQuery({ queryKey: ['customers', id, 'orders'], queryFn: () => customersApi.orders(id), refetchInterval: 30_000 });
   const wallet = useQuery({ queryKey: ['wallet', id], queryFn: () => customersApi.wallet(id) });
   const complaints = useQuery({ queryKey: ['complaints', 'all'], queryFn: () => complaintsApi.list() });
+  const rewards = useQuery({ queryKey: ['customers', id, 'rewards'], queryFn: () => customersApi.rewards(id) });
+  const activity = useQuery({ queryKey: ['audit', 'customer', id], queryFn: () => auditApi.list({ entityType: 'customer', entityId: id }) });
 
   if (c.isPending) return <Spinner />;
   if (c.isError) return <ErrorBox error={c.error} />;
@@ -58,6 +62,7 @@ export function CustomerDetailPage() {
         actions={<>
           <a href={`tel:${cu.phone}`} className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><Phone className="size-4" /> Call</a>
           <Button variant="secondary" onClick={refresh} loading={c.isFetching || orders.isFetching}><RefreshCw className="size-4" /> Refresh</Button>
+          <Button variant="secondary" onClick={() => setSupport({ type: active.length ? 'skip_tomorrow' : 'add_on' })} disabled={!cu.subscriptions.length && !cu.riderId}><Headset className="size-4" /> Change plan for customer</Button>
           <Button onClick={() => setAdjusting(true)}><Wallet className="size-4" /> Credit / debit</Button>
         </>}
       />
@@ -73,8 +78,12 @@ export function CustomerDetailPage() {
               <h2 className="text-xl font-semibold text-slate-900">{cu.name}</h2>
               <Badge tone={status.tone} dot>{status.label}</Badge>
               {cu.streakDays >= 7 && <Badge tone="amber"><Flame className="size-3" /> {cu.streakDays}-day streak</Badge>}
+              {cu.level && <Badge tone={cu.level === 'Gold' ? 'amber' : 'gray'}><Crown className="size-3" /> {cu.level}</Badge>}
+              {cu.paymentMode === 'cod' && <Badge tone="blue"><Banknote className="size-3" /> Cash on delivery</Badge>}
             </div>
-            <p className="text-sm text-slate-500">Customer since {fmtDate(cu.createdAt.slice(0, 10))} · ID {cu.id.toUpperCase()}</p>
+            <p className="text-sm text-slate-500">
+              Customer since {fmtDate(cu.createdAt.slice(0, 10))} · ID {cu.id.toUpperCase()} · <Share2 className="inline size-3.5" /> referral code <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">{cu.referralCode}</code>
+            </p>
           </div>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -122,7 +131,7 @@ export function CustomerDetailPage() {
 
           {tab === 'subscriptions' && (cu.subscriptions.length === 0 ? <Empty>No subscription yet. The customer signed up but has not picked a plan.</Empty> : (
             <div className="space-y-3">
-              {cu.subscriptions.map((s) => <SubscriptionCard key={s.id} s={s} />)}
+              {cu.subscriptions.map((s) => <SubscriptionCard key={s.id} s={s} onAction={(type) => setSupport({ type, subscriptionId: s.id })} />)}
             </div>
           ))}
 
@@ -197,6 +206,44 @@ export function CustomerDetailPage() {
           </Card>
 
           <Card className="p-5">
+            <SectionTitle className="mb-3" action={<Link to="/loyalty" className="font-medium text-slate-700 hover:underline">Milestones</Link>}>Rewards earned</SectionTitle>
+            {rewards.isPending ? <Spinner /> : !rewards.data?.length ? (
+              <p className="text-sm text-slate-500">No milestone reached yet. First reward at a 7-day streak.</p>
+            ) : (
+              <ul className="space-y-2">
+                {rewards.data.map((g) => (
+                  <li key={g.id} className="flex items-center gap-3">
+                    <IconTile icon={Award} size="sm" tone="amber" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium">{g.badge} <span className="font-normal text-slate-500">· {g.streakDays} days</span></div>
+                      <div className="text-xs text-slate-500">{g.rewardKind === 'wallet_credit' ? `${rupees(g.value)} credited` : `Free ${g.productName}`} · {fmtDate(g.grantedAt.slice(0, 10))}</div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card className="p-5">
+            <SectionTitle className="mb-3" action={<Link to="/audit" className="font-medium text-slate-700 hover:underline">Audit log</Link>}>Changes by staff</SectionTitle>
+            {activity.isPending ? <Spinner /> : !activity.data?.length ? (
+              <p className="text-sm text-slate-500">No admin changes for this customer.</p>
+            ) : (
+              <ul className="space-y-3">
+                {activity.data.slice(0, 5).map((e) => (
+                  <li key={e.id} className="flex gap-3 text-sm">
+                    <History className="mt-0.5 size-4 shrink-0 text-slate-400" />
+                    <div className="min-w-0">
+                      <div className="text-slate-800">{e.summary}</div>
+                      <div className="text-xs text-slate-500">{e.actor.name} · {fmtDateTime(e.at)}</div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card className="p-5">
             <SectionTitle className="mb-3">Route</SectionTitle>
             {cu.riderName ? (
               <>
@@ -224,6 +271,7 @@ export function CustomerDetailPage() {
       </div>
 
       {adjusting && <WalletAdjust customer={cu} onClose={() => setAdjusting(false)} />}
+      {support && <SupportActionModal customer={cu} initial={support} onClose={() => setSupport(null)} />}
     </>
   );
 }
@@ -320,7 +368,7 @@ function OrderTimeline({ orders, subs }: { orders: CustomerOrder[]; subs: Subscr
   );
 }
 
-function SubscriptionCard({ s }: { s: Subscription }) {
+function SubscriptionCard({ s, onAction }: { s: Subscription; onAction: (t: SupportAction['type']) => void }) {
   return (
     <div className="rounded-2xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -336,6 +384,15 @@ function SubscriptionCard({ s }: { s: Subscription }) {
       <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
         <Chip><CalendarDays className="size-3.5 text-slate-400" /> Started {fmtDate(s.startDate)}</Chip>
         {s.pause && <Chip tone="amber"><CalendarRange className="size-3.5" /> Vacation {fmtDate(s.pause.from)} – {fmtDate(s.pause.to)}</Chip>}
+        {s.status !== 'cancelled' && (
+          <div className="ml-auto flex flex-wrap gap-1.5">
+            {s.status === 'active' && <Button size="sm" variant="secondary" onClick={() => onAction('skip_tomorrow')}><SkipForward className="size-3.5" /> Skip tomorrow</Button>}
+            {s.status === 'paused' || s.pause
+              ? <Button size="sm" variant="secondary" onClick={() => onAction('resume')}><PlayCircle className="size-3.5" /> Resume</Button>
+              : <Button size="sm" variant="secondary" onClick={() => onAction('pause')}><PauseCircle className="size-3.5" /> Pause</Button>}
+            <Button size="sm" variant="secondary" onClick={() => onAction('change_quantity')}><Repeat className="size-3.5" /> Quantity</Button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -376,3 +433,136 @@ const MiniStat = ({ label, value, tone = 'text-slate-900' }: { label: string; va
     <div className="text-[11px] text-slate-500">{label}</div>
   </div>
 );
+
+// ---------------------------------------------------------------- support actions
+
+const ACTIONS: { key: SupportAction['type']; label: string; icon: Icon }[] = [
+  { key: 'skip_tomorrow', label: 'Skip tomorrow', icon: SkipForward },
+  { key: 'pause', label: 'Pause', icon: PauseCircle },
+  { key: 'resume', label: 'Resume', icon: PlayCircle },
+  { key: 'change_quantity', label: 'Quantity', icon: Repeat },
+  { key: 'add_on', label: 'Add-on', icon: Plus },
+];
+
+/** Support makes the same change the customer could make in the app, with the same cutoff rules, plus a reason for the audit log */
+function SupportActionModal({ customer, initial, onClose }: { customer: Customer; initial: { type: SupportAction['type']; subscriptionId?: string }; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const products = useQuery({ queryKey: ['products'], queryFn: productsApi.list });
+  const demand = useQuery({ queryKey: ['dashboard'], queryFn: dashboardApi.summary });
+  const subs = customer.subscriptions.filter((s) => s.status !== 'cancelled');
+  const [type, setType] = useState(initial.type);
+  const [subId, setSubId] = useState(initial.subscriptionId ?? subs[0]?.id ?? '');
+  const sub = subs.find((s) => s.id === subId);
+  const afterCutoff = demand.data?.demandLocked ?? false;
+  const first = addDays(istDate(), afterCutoff ? 2 : 1);
+  const [from, setFrom] = useState(first);
+  const [to, setTo] = useState(addDays(first, 3));
+  const [qty, setQty] = useState(sub?.quantity ?? 1);
+  const [productId, setProductId] = useState('');
+  const [addQty, setAddQty] = useState(1);
+  const [reason, setReason] = useState('');
+  // One key per open dialog: a double click or retry never applies twice
+  const key = useMemo(() => uuid(), []);
+
+  const action = ((): SupportAction | null => {
+    switch (type) {
+      case 'skip_tomorrow': return sub ? { type, subscriptionId: sub.id } : null;
+      case 'pause': return sub ? { type, subscriptionId: sub.id, from, to } : null;
+      case 'resume': return sub ? { type, subscriptionId: sub.id } : null;
+      case 'change_quantity': return sub ? { type, subscriptionId: sub.id, quantity: qty } : null;
+      case 'add_on': return productId ? { type, productId, qty: addQty } : null;
+    }
+  })();
+
+  const m = useMutation({
+    mutationFn: () => customersApi.act(customer.id, { action: action!, reason: reason.trim(), idempotencyKey: key }),
+    onSuccess: (r) => {
+      for (const k of [['customers'], ['demand'], ['forecast'], ['audit'], ['dashboard']]) qc.invalidateQueries({ queryKey: k });
+      toast(r.message);
+      onClose();
+    },
+    onError: (e) => toast(errMsg(e), 'error'),
+  });
+
+  const needsSub = type !== 'add_on';
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={`Change plan for ${customer.name}`}
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button onClick={() => m.mutate()} loading={m.isPending} disabled={!action || !reason.trim() || (type === 'skip_tomorrow' && afterCutoff)}>Apply change</Button>
+      </>}
+    >
+      <div className="space-y-5">
+        <div className="flex flex-wrap gap-2">
+          {ACTIONS.map((a) => (
+            <button
+              key={a.key}
+              type="button"
+              onClick={() => setType(a.key)}
+              className={cx('inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm', type === a.key ? 'border-brand-500 bg-brand-50 font-medium text-brand-700 ring-4 ring-brand-50' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}
+            >
+              <a.icon className="size-4" /> {a.label}
+            </button>
+          ))}
+        </div>
+
+        <Callout icon={Clock} tone={afterCutoff ? 'amber' : 'green'}>
+          {afterCutoff
+            ? <>Tomorrow's orders are <b>locked</b>. Changes apply from <b>{fmtDate(first)}</b>, the same rule the customer app follows.</>
+            : <>Before cutoff: changes apply from <b>tomorrow, {fmtDate(first)}</b>.</>}
+        </Callout>
+
+        {needsSub && (
+          <Field label="Subscription">
+            <Select value={subId} onChange={(e) => { setSubId(e.target.value); setQty(subs.find((s) => s.id === e.target.value)?.quantity ?? 1); }}>
+              {subs.length === 0 && <option value="">No subscriptions</option>}
+              {subs.map((s) => <option key={s.id} value={s.id}>{s.productName} {s.unit} × {s.quantity} · {fmtFrequency(s.frequency)} · {s.status}</option>)}
+            </Select>
+          </Field>
+        )}
+
+        {type === 'skip_tomorrow' && afterCutoff && (
+          <p className="text-sm text-red-600">Too late to skip tomorrow. Pause from {fmtDate(first)} instead, or refund the wallet after the delivery.</p>
+        )}
+        {type === 'pause' && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="From"><Input type="date" min={first} value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+            <Field label="To (inclusive)"><Input type="date" min={from} value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+          </div>
+        )}
+        {type === 'resume' && sub?.pause && (
+          <p className="text-sm text-slate-600">Paused {fmtDate(sub.pause.from)} – {fmtDate(sub.pause.to)}. Deliveries restart on {fmtDate(first)}; days already locked stay paused.</p>
+        )}
+        {type === 'change_quantity' && (
+          <Field label="New quantity per delivery" hint={sub ? `Now ${sub.quantity}. ${rupees((products.data?.find((p) => p.id === sub.productId)?.price ?? 0) * qty)} per delivery after the change.` : undefined}>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setQty(Math.max(1, qty - 1))}><Minus className="size-3.5" /></Button>
+              <Input type="number" min={1} max={10} className="w-20 text-center" value={qty} onChange={(e) => setQty(Number(e.target.value))} />
+              <Button variant="secondary" size="sm" onClick={() => setQty(Math.min(10, qty + 1))}><Plus className="size-3.5" /></Button>
+            </div>
+          </Field>
+        )}
+        {type === 'add_on' && (
+          <div className="grid grid-cols-[1fr_120px] gap-3">
+            <Field label={`One-time add-on on ${fmtDate(first)}`} hint="Charged from the wallet only if delivered">
+              <Select value={productId} onChange={(e) => setProductId(e.target.value)}>
+                <option value="" disabled>Pick a product</option>
+                {products.data?.filter((p) => p.isActive).map((p) => <option key={p.id} value={p.id}>{p.name} {p.unit} · {rupees(p.price)}</option>)}
+              </Select>
+            </Field>
+            <Field label="Quantity"><Input type="number" min={1} max={10} value={addQty} onChange={(e) => setAddQty(Number(e.target.value))} /></Field>
+          </div>
+        )}
+
+        <Field label="Reason (saved in the audit log)">
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer called, travelling to Pune till Sunday" />
+        </Field>
+      </div>
+    </Modal>
+  );
+}

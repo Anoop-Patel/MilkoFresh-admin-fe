@@ -13,6 +13,9 @@ import { ComplaintsPage } from './pages/Complaints';
 import { ReportsPage } from './pages/Reports';
 import { FinancePage } from './pages/Finance';
 import { SettingsPage } from './pages/Settings';
+import { RiderOpsPage } from './pages/RiderOps';
+import { LoyaltyPage } from './pages/Loyalty';
+import { AuditPage } from './pages/Audit';
 
 export function App() {
   return (
@@ -32,6 +35,9 @@ export function App() {
           <Route path="reports" element={<ReportsPage />} />
           <Route path="finance" element={<FinancePage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="rider-performance" element={<RiderOpsPage />} />
+          <Route path="loyalty" element={<LoyaltyPage />} />
+          <Route path="audit" element={<AuditPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
