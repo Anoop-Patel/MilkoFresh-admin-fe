@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+@theme {
+  /* Brand: dairy green. Change these five values to re-skin the whole panel. */
+  --color-brand-50: #f1f8f1;
+  --color-brand-100: #dcefdc;
+  --color-brand-500: #2e8b3e;
+  --color-brand-600: #23732f;
+  --color-brand-700: #1b5c25;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+}
+
