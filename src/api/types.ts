@@ -70,6 +70,11 @@ export interface Customer {
   lng: number;
   deliveryInstructions: string;
   walletBalance: Paise;
+  /** wallet = prepaid (default); cod = pays the rider in cash on delivery */
+  paymentMode: 'wallet' | 'cod';
+  /** Loyalty level from the growth settings, e.g. "Silver" */
+  level: string | null;
+  referralCode: string;
   /** Daily cost of active subscriptions, used for the low balance warning */
   dailySubscriptionCost: Paise;
   riderId: string | null;
@@ -194,10 +199,29 @@ export interface RouteProgress {
   notDelivered: number;
   lastActivityAt: ISODateTime | null;
 }
+/** Proof captured by the rider app */
+export interface ProofOfDelivery {
+  kind: 'gps' | 'photo';
+  lat?: number;
+  lng?: number;
+  /** GPS accuracy in metres */
+  accuracyM?: number;
+  photoUrl?: string;
+  /** Server-corrected time of the action (see RiderSyncEvent) */
+  capturedAt?: ISODateTime;
+}
 export interface DeliveryStop {
   orderId: string;
+  customerId: string;
   customerName: string;
   address: string;
+  proof?: ProofOfDelivery;
+  bottlesCollected?: number;
+  /** Cash-on-delivery customers only */
+  cashDue?: Paise;
+  cashCollected?: Paise;
+  /** True when the action reached the server through the offline queue */
+  syncedOffline?: boolean;
   sequence: number;
   items: { productName: string; unit: string; qty: number }[];
   status: DeliveryStatus;
@@ -219,6 +243,21 @@ export interface Settings {
   deliveryWindowStart: string;
   lowBalanceDays: number;
   timezone: 'Asia/Kolkata';
+  /**
+   * Offline actions captured before the lockout but synced after it are accepted
+   * only if they reach the server within this many minutes of the lockout.
+   */
+  offlineSyncGraceMinutes: number;
+  /** Extra units procured on top of the forecast, in percent */
+  procurementBufferPct: number;
+  /** Known festivals / holidays and their expected demand change */
+  festivals: Festival[];
+}
+export interface Festival {
+  date: ISODate;
+  name: string;
+  /** +25 = 25% more add-ons expected, -10 = 10% fewer deliveries */
+  upliftPct: number;
 }
 
 // ---------- Offers ----------
@@ -365,6 +404,233 @@ export interface FinanceSummary {
   daily: FinanceDay[];
   byProduct: { productId: string; productName: string; unit: string; units: number; turnover: Paise }[];
   byMethod: { method: PaymentMethod; amount: Paise; count: number }[];
+}
+
+// ---------- 2. Milestones & rewards ----------
+export type RewardKind = 'wallet_credit' | 'free_addon';
+export interface Milestone {
+  id: string;
+  /** Consecutive successful delivery days needed */
+  streakDays: number;
+  badge: string;
+  rewardKind: RewardKind;
+  /** wallet_credit: paise credited */
+  rewardAmount: Paise;
+  /** free_addon: product and quantity added to the next delivery */
+  rewardProductId?: string;
+  rewardQty?: number;
+  isActive: boolean;
+}
+export type MilestoneInput = Omit<Milestone, 'id'>;
+export interface RewardGrant {
+  id: string;
+  customerId: string;
+  customerName: string;
+  milestoneId: string;
+  badge: string;
+  streakDays: number;
+  rewardKind: RewardKind;
+  /** Value of the reward in paise (credit amount or add-on price) */
+  value: Paise;
+  productName?: string;
+  grantedAt: ISODateTime;
+}
+
+// ---------- 3. Rider offline sync log ----------
+export type SyncDecision = 'accepted' | 'accepted_late' | 'rejected_late' | 'duplicate' | 'rejected_conflict';
+export interface RiderSyncEvent {
+  id: string;
+  /** UUID generated on the phone; the idempotency key */
+  actionId: string;
+  riderId: string;
+  riderName: string;
+  orderId: string;
+  customerName: string;
+  action: 'delivered' | 'not_delivered' | 'bottles' | 'cash';
+  /** What the phone's clock said */
+  deviceTime: ISODateTime;
+  /** When the server received it */
+  receivedAt: ISODateTime;
+  /** deviceTime corrected by the clock offset measured at the phone's last online request */
+  correctedTime: ISODateTime;
+  clockSkewSeconds: number;
+  queuedOffline: boolean;
+  decision: SyncDecision;
+  reason: string;
+}
+
+// ---------- 5 & 6. Rider shifts, cash, bottles, leaderboard ----------
+export interface RiderShift {
+  riderId: string;
+  riderName: string;
+  routeName: string;
+  date: ISODate;
+  stops: number;
+  delivered: number;
+  notDelivered: number;
+  pending: number;
+  codDue: Paise;
+  codCollected: Paise;
+  bottlesDue: number;
+  bottlesCollected: number;
+  startedAt: ISODateTime | null;
+  finishedAt: ISODateTime | null;
+  /** Minutes between the last stop and the lockout; null if not finished */
+  minutesBeforeLockout: number | null;
+}
+export interface RiderLeaderboardRow {
+  rank: number;
+  riderId: string;
+  riderName: string;
+  routeName: string;
+  daysWorked: number;
+  /** Days the route finished at least 15 minutes before the lockout */
+  earlyFinishDays: number;
+  avgMinutesBeforeLockout: number;
+  deliveryRate: number; // 0..1
+  /** Consecutive early-finish days up to today */
+  streak: number;
+}
+
+// ---------- 7. Wastage ----------
+export interface WastageDay {
+  date: ISODate;
+  packedUnits: number;
+  deliveredUnits: number;
+  /** Not delivered and brought back to the hub */
+  returnedUnits: number;
+  /** Returned units sold or reused before spoiling */
+  recoveredUnits: number;
+  wastedUnits: number;
+  wastedValue: Paise;
+}
+export interface WastageReport {
+  from: ISODate;
+  to: ISODate;
+  days: WastageDay[];
+  byProduct: { productId: string; productName: string; unit: string; packed: number; wasted: number; wasteRate: number }[];
+  byReason: { reason: NotDeliveredReason; units: number }[];
+  totals: { packed: number; wasted: number; wastedValue: Paise; wasteRate: number };
+}
+
+// ---------- 8. Support actions on behalf of a customer ----------
+export type SupportAction =
+  | { type: 'skip_tomorrow'; subscriptionId: string }
+  | { type: 'pause'; subscriptionId: string; from: ISODate; to: ISODate }
+  | { type: 'resume'; subscriptionId: string }
+  | { type: 'change_quantity'; subscriptionId: string; quantity: number }
+  | { type: 'add_on'; productId: string; qty: number };
+export interface SupportActionRequest {
+  action: SupportAction;
+  /** Why support did this, kept in the audit log */
+  reason: string;
+  idempotencyKey: string;
+}
+export interface SupportActionResult {
+  /** First delivery date the change applies to (server decides, IST) */
+  effectiveDate: ISODate;
+  /** True if made after the cutoff, so tomorrow was already locked */
+  afterCutoff: boolean;
+  message: string;
+}
+
+// ---------- 9. Demand forecast ----------
+export interface ForecastLine {
+  productId: string;
+  productName: string;
+  unit: string;
+  /** From subscriptions and add-ons already placed */
+  committed: number;
+  /** Add-ons usually placed after now and before cutoff, from same-weekday history */
+  expectedLateAddOns: number;
+  /** Trials and new subscriptions starting that day */
+  newSignups: number;
+  /** Units expected to be skipped late, from history */
+  expectedSkips: number;
+  festivalAdjustment: number;
+  forecast: number;
+  /** forecast plus the procurement buffer, rounded up */
+  recommendedProcure: number;
+}
+export interface DemandForecast {
+  deliveryDate: ISODate;
+  weekday: string;
+  locked: boolean;
+  festival: Festival | null;
+  bufferPct: number;
+  lines: ForecastLine[];
+  notes: string[];
+}
+
+// ---------- 10. Growth: referrals, levels, scratch cards ----------
+export interface LoyaltyLevel {
+  id: string;
+  name: string;
+  /** Reached after this many days on an active plan */
+  minTenureDays: number;
+  /** ...and at least this delivery streak */
+  minStreakDays: number;
+  cashbackPct: number;
+  perks: string;
+}
+export interface ScratchPrize {
+  label: string;
+  amount: Paise;
+  /** Relative chance */
+  weight: number;
+}
+export interface GrowthSettings {
+  referral: {
+    enabled: boolean;
+    referrerCredit: Paise;
+    refereeCredit: Paise;
+    /** Credits land only after the friend's first paid delivery */
+    maxPerReferrer: number;
+  };
+  levels: LoyaltyLevel[];
+  scratchCard: {
+    enabled: boolean;
+    minRecharge: Paise;
+    monthlyBudget: Paise;
+    prizes: ScratchPrize[];
+  };
+}
+export type ReferralStatus = 'pending' | 'credited' | 'blocked';
+export interface Referral {
+  id: string;
+  code: string;
+  referrerId: string;
+  referrerName: string;
+  refereeId: string;
+  refereeName: string;
+  status: ReferralStatus;
+  /** Why it was blocked, e.g. same device or same address as the referrer */
+  blockReason?: string;
+  createdAt: ISODateTime;
+  creditedAt?: ISODateTime;
+}
+export interface ScratchCard {
+  id: string;
+  customerId: string;
+  customerName: string;
+  paymentId: string;
+  prize: string;
+  amount: Paise;
+  scratched: boolean;
+  createdAt: ISODateTime;
+}
+
+// ---------- 11. Audit log ----------
+export type ActorType = 'admin' | 'system' | 'rider' | 'customer';
+export interface AuditEvent {
+  id: string;
+  at: ISODateTime;
+  actor: { type: ActorType; id: string; name: string };
+  /** e.g. wallet.adjust, settings.update, product.update, offer.update, route.assign, complaint.refund, support.skip_tomorrow */
+  action: string;
+  entity: { type: string; id: string; label: string };
+  summary: string;
+  changes?: { field: string; from: unknown; to: unknown }[];
 }
 
 // ---------- Common ----------

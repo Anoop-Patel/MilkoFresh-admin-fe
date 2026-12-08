@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, ChevronDown, ChevronRight, Clock, ListChecks, Lock, RefreshCw, Truck, XCircle } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronDown, ChevronRight, Clock, CloudOff, ListChecks, Lock, MapPin, RefreshCw, Truck, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { deliveriesApi } from '../api';
-import type { DeliveryStatus, NotDeliveredReason } from '../api/types';
+import type { DeliveryStatus, NotDeliveredReason, ProofOfDelivery } from '../api/types';
+import { rupees } from '../lib/format';
 import { Badge, Button, Callout, Card, ErrorBox, IconTile, PageHeader, Spinner, StatCard, Table, Td } from '../components/ui';
 import { countdown, fmtDate, fmtTime } from '../lib/time';
 import { useNow } from '../lib/useNow';
@@ -93,12 +95,12 @@ function RouteStops({ riderId }: { riderId: string }) {
   if (q.isError) return <ErrorBox error={q.error} />;
   return (
     <div className="border-t border-slate-200">
-      <Table head={['#', 'Customer', 'Items', 'Status', 'Time']}>
+      <Table head={['#', 'Customer', 'Items', 'Status', 'Proof', 'Bottles back', 'Cash (COD)', 'Time']}>
         {q.data.map((s) => (
           <tr key={s.orderId}>
             <Td><span className="grid size-7 place-items-center rounded-full border border-slate-200 text-xs text-slate-500">{s.sequence}</span></Td>
             <Td>
-              <div className="font-medium">{s.customerName}</div>
+              <Link to={`/customers/${s.customerId}`} className="font-medium hover:text-brand-700 hover:underline">{s.customerName}</Link>
               <div className="text-xs text-slate-500">{s.address}</div>
             </Td>
             <Td>{s.items.map((i) => `${i.productName} ${i.unit} × ${i.qty}`).join(', ')}</Td>
@@ -106,10 +108,44 @@ function RouteStops({ riderId }: { riderId: string }) {
               <Badge tone={STATUS_TONE[s.status]} dot>{s.status.replace('_', ' ')}</Badge>
               {s.reason && <div className="mt-1 text-xs text-slate-500">{REASON_LABEL[s.reason]}</div>}
             </Td>
-            <Td className="text-slate-500">{fmtTime(s.markedAt)}</Td>
+            <Td><Proof proof={s.proof} /></Td>
+            <Td>{s.bottlesCollected !== undefined && s.status === 'delivered' ? s.bottlesCollected : <span className="text-slate-300">—</span>}</Td>
+            <Td>
+              {s.cashDue ? (
+                <span className={s.cashCollected === s.cashDue ? 'text-emerald-700' : s.status === 'delivered' ? 'font-medium text-red-600' : 'text-slate-500'}>
+                  {rupees(s.cashCollected ?? 0)} <span className="text-xs text-slate-400">/ {rupees(s.cashDue)}</span>
+                </span>
+              ) : <span className="text-slate-300">—</span>}
+            </Td>
+            <Td className="text-slate-500">
+              {fmtTime(s.markedAt)}
+              {s.syncedOffline && <div className="mt-1"><Badge tone="amber"><CloudOff className="size-3" /> Synced later</Badge></div>}
+            </Td>
           </tr>
         ))}
       </Table>
     </div>
+  );
+}
+
+/** Proof captured by the rider app: a photo or a GPS fix at the doorstep */
+export function Proof({ proof }: { proof?: ProofOfDelivery }) {
+  if (!proof) return <span className="text-slate-300">—</span>;
+  if (proof.kind === 'photo' && proof.photoUrl)
+    return (
+      <a href={proof.photoUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-brand-700 hover:underline">
+        <Camera className="size-4" /> Photo
+      </a>
+    );
+  return (
+    <a
+      href={`https://www.openstreetmap.org/?mlat=${proof.lat}&mlon=${proof.lng}#map=18/${proof.lat}/${proof.lng}`}
+      target="_blank"
+      rel="noreferrer"
+      title={`${proof.lat?.toFixed(5)}, ${proof.lng?.toFixed(5)}`}
+      className="inline-flex items-center gap-1.5 text-sm text-brand-700 hover:underline"
+    >
+      <MapPin className="size-4" /> GPS{proof.accuracyM ? ` ±${proof.accuracyM} m` : ''}
+    </a>
   );
 }

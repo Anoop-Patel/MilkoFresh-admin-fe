@@ -6,4 +6,6 @@ export * from './services/riders';
 export * from './services/operations';
 export * from './services/offers';
 export * from './services/finance';
+export * from './services/loyalty';
+export * from './services/audit';
 export type * from './types';

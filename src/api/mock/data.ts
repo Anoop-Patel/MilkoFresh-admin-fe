@@ -4,7 +4,11 @@
  */
 import { addDays, istDate, istInstant, toIstIso } from '../../lib/time';
 import type {
+  AuditEvent,
   Complaint,
+  GrowthSettings,
+  Milestone,
+  Referral,
   Frequency,
   Offer,
   Payment,
@@ -33,6 +37,16 @@ export const settings: Settings = {
   deliveryWindowStart: '05:00',
   lowBalanceDays: 2,
   timezone: 'Asia/Kolkata',
+  offlineSyncGraceMinutes: 30,
+  procurementBufferPct: 5,
+  festivals: [
+    // A dummy local festival 3 days out so the forecast shows an adjustment
+    { date: addDays(today, 3), name: 'Society Utsav (sample)', upliftPct: 20 },
+    { date: '2026-12-25', name: 'Christmas', upliftPct: 15 },
+    { date: '2026-12-31', name: 'New Year’s Eve', upliftPct: 25 },
+    { date: '2027-01-14', name: 'Makar Sankranti', upliftPct: 10 },
+    { date: '2027-03-04', name: 'Holi', upliftPct: -10 },
+  ],
 };
 
 export const products: Product[] = [
@@ -71,6 +85,8 @@ export interface MockCustomer {
   streakDays: number;
   bottlesDue: number;
   createdAt: string;
+  paymentMode: 'wallet' | 'cod';
+  referralCode: string;
 }
 
 export const customers: MockCustomer[] = Array.from({ length: 20 }, (_, i) => {
@@ -91,6 +107,9 @@ export const customers: MockCustomer[] = Array.from({ length: 20 }, (_, i) => {
     streakDays: i >= 18 ? 0 : Math.floor(rand() * 45),
     bottlesDue: i >= 18 ? 0 : Math.floor(rand() * 4),
     createdAt: ts(addDays(today, i >= 18 ? -1 : -40 - i), 18),
+    // Two customers on the Prabhadevi route pay the rider in cash
+    paymentMode: (i === 15 || i === 16 ? 'cod' : 'wallet') as 'wallet' | 'cod',
+    referralCode: `${FIRST[i].toUpperCase().slice(0, 5)}${(i + 1) * 7}`,
   };
 });
 
@@ -306,3 +325,60 @@ for (let k = -60; k <= 0; k++) {
     });
   }
 }
+
+// =====================================================================
+// Newer admin features. A separate hash (not the PRNG above) keeps the
+// existing dummy data identical.
+// =====================================================================
+
+/** Deterministic 0..1 from a string */
+export function hash01(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 10_000) / 10_000;
+}
+
+// ---------- Milestones and rewards ----------
+export const milestones: Milestone[] = [
+  { id: 'm1', streakDays: 7, badge: 'First week', rewardKind: 'wallet_credit', rewardAmount: 2000, isActive: true },
+  { id: 'm2', streakDays: 30, badge: 'Monthly regular', rewardKind: 'free_addon', rewardAmount: 0, rewardProductId: 'p4', rewardQty: 1, isActive: true },
+  { id: 'm3', streakDays: 100, badge: 'Century', rewardKind: 'wallet_credit', rewardAmount: 10000, isActive: true },
+];
+
+// ---------- Growth: referrals, levels, scratch cards ----------
+export const growth: GrowthSettings = {
+  referral: { enabled: true, referrerCredit: 5000, refereeCredit: 5000, maxPerReferrer: 10 },
+  levels: [
+    { id: 'l1', name: 'Silver', minTenureDays: 30, minStreakDays: 7, cashbackPct: 1, perks: '1% cashback on recharges' },
+    { id: 'l2', name: 'Gold', minTenureDays: 50, minStreakDays: 30, cashbackPct: 2, perks: '2% cashback, priority support, free curd on birthdays' },
+  ],
+  scratchCard: {
+    enabled: true,
+    minRecharge: 100000,
+    monthlyBudget: 500000,
+    prizes: [
+      { label: 'Better luck next time', amount: 0, weight: 50 },
+      { label: '₹10 cashback', amount: 1000, weight: 30 },
+      { label: '₹25 cashback', amount: 2500, weight: 15 },
+      { label: '₹100 cashback', amount: 10000, weight: 5 },
+    ],
+  },
+};
+
+export const referrals: Referral[] = [
+  { id: 'rf1', code: customers[0].referralCode, referrerId: 'c1', referrerName: customers[0].name, refereeId: 'c19', refereeName: customers[18].name, status: 'pending', createdAt: ts(addDays(today, -1), 18, 5) },
+  { id: 'rf2', code: customers[2].referralCode, referrerId: 'c3', referrerName: customers[2].name, refereeId: 'c20', refereeName: customers[19].name, status: 'pending', createdAt: ts(addDays(today, -1), 19, 30) },
+  { id: 'rf3', code: customers[1].referralCode, referrerId: 'c2', referrerName: customers[1].name, refereeId: 'c15', refereeName: customers[14].name, status: 'credited', createdAt: ts(addDays(today, -26), 9, 0), creditedAt: ts(addDays(today, -25), 6, 20) },
+  { id: 'rf4', code: customers[4].referralCode, referrerId: 'c5', referrerName: customers[4].name, refereeId: 'c16', refereeName: customers[15].name, status: 'credited', createdAt: ts(addDays(today, -24), 20, 10), creditedAt: ts(addDays(today, -23), 6, 40) },
+  { id: 'rf5', code: customers[7].referralCode, referrerId: 'c8', referrerName: customers[7].name, refereeId: 'c18', refereeName: customers[17].name, status: 'blocked', blockReason: 'Same phone device as the referrer', createdAt: ts(addDays(today, -22), 21, 0) },
+];
+
+// ---------- Audit log (seeded history; new admin actions are appended) ----------
+export const auditEvents: AuditEvent[] = [
+  { id: 'au1', at: ts(addDays(today, -6), 11, 12), actor: { type: 'admin', id: 'a1', name: 'Ops Admin' }, action: 'product.update', entity: { type: 'product', id: 'p8', label: 'Toned Milk 500 ml' }, summary: 'Switched off Toned Milk 500 ml', changes: [{ field: 'isActive', from: true, to: false }] },
+  { id: 'au2', at: ts(addDays(today, -4), 9, 30), actor: { type: 'admin', id: 'a1', name: 'Ops Admin' }, action: 'complaint.refund', entity: { type: 'complaint', id: 'cp4', label: `Complaint from ${customers[8].name}` }, summary: 'Refunded ₹50 to wallet for sour curd', changes: [{ field: 'status', from: 'open', to: 'refunded' }] },
+  { id: 'au3', at: ts(addDays(today, -3), 16, 45), actor: { type: 'admin', id: 'a1', name: 'Ops Admin' }, action: 'route.assign', entity: { type: 'rider', id: 'r2', label: 'Suresh Gowda' }, summary: 'Reordered Prabhadevi – Lower Parel route (8 stops)' },
+  { id: 'au4', at: ts(addDays(today, -2), 10, 5), actor: { type: 'admin', id: 'a1', name: 'Ops Admin' }, action: 'offer.create', entity: { type: 'offer', id: 'o3', label: 'MONTH10' }, summary: 'Created offer MONTH10, starts in 9 days' },
+  { id: 'au5', at: ts(addDays(today, -1), 6, 32), actor: { type: 'system', id: 'system', name: 'System' }, action: 'reward.grant', entity: { type: 'customer', id: 'c2', label: customers[1].name }, summary: 'Milestone “First week” reached: ₹20 credited' },
+  { id: 'au6', at: ts(addDays(today, -1), 7, 4), actor: { type: 'rider', id: 'r2', name: 'Suresh Gowda' }, action: 'sync.rejected', entity: { type: 'order', id: `ord-${addDays(today, -1)}-c17`, label: customers[16].name }, summary: 'Offline “delivered” rejected: reached the server 41 min after lockout' },
+];
