@@ -1,5 +1,8 @@
 # MilkoFresh Admin (web)
 
+> **Reviewers:** links, logins, how to use each role, architecture and the business answers are in [SUBMISSION.md](https://github.com/Anoop-Patel/MilkoFresh-be/blob/main/SUBMISSION.md).
+
+
 Admin panel for a daily milk subscription business: products, customers and wallets, tomorrow's demand sheet and forecast, riders and routes, live delivery status with proof, rider cash/bottle settlement and leaderboard, offline sync log, offers, streak rewards, referrals and loyalty levels, complaints, reports (incl. wastage), finance, settings and an audit log.
 
 Stack: Vite, React 19, TypeScript, Tailwind CSS v4, React Router, TanStack Query, Recharts.
